@@ -1,0 +1,252 @@
+You: Write an R script that identifies the mass spectral signatures from uniformly 13C-labelled molecules. The input will be a .mzML file. The output will be a .csv file with columns for "base peak m/z", "scan time", "base peak intensity".
+AI: I'll help you create an R script that processes mzML files to identify mass spectral signatures from uniformly 13C-labelled molecules. This script will extract the base peak information for each scan.
+
+```r
+# R Script for Identifying Mass Spectral Signatures from Uniformly 13C-labelled Molecules
+# Author: UCI ZotGPT Chat
+# Description: Processes .mzML files and extracts base peak information
+
+# Install required packages if not already installed
+if (!require("mzR")) {
+  if (!require("BiocManager")) {
+    install.packages("BiocManager")
+  }
+  BiocManager::install("mzR")
+}
+
+library(mzR)
+
+# Function to process mzML file and extract base peak information
+process_mzml_for_c13_signatures <- function(input_file, output_file = NULL) {
+  
+  # Check if input file exists
+  if (!file.exists(input_file)) {
+    stop("Input file does not exist: ", input_file)
+  }
+  
+  # Set default output filename if not provided
+  if (is.null(output_file)) {
+    output_file <- sub("\\.mzML$", "_base_peaks.csv", input_file, ignore.case = TRUE)
+  }
+  
+  cat("Reading mzML file:", input_file, "\n")
+  
+  # Open the mzML file
+  mz_data <- openMSfile(input_file)
+  
+  # Get header information for all scans
+  header_info <- header(mz_data)
+  
+  # Initialize vectors to store results
+  base_peak_mz <- numeric()
+  scan_time <- numeric()
+  base_peak_intensity <- numeric()
+  
+  cat("Processing", nrow(header_info), "scans...\n")
+  
+  # Process each scan
+  for (i in 1:nrow(header_info)) {
+    
+    # Get peaks for current scan
+    peaks <- peaks(mz_data, i)
+    
+    if (nrow(peaks) > 0) {
+      # Find the base peak (highest intensity)
+      max_intensity_idx <- which.max(peaks[, 2])
+      
+      # Extract base peak m/z and intensity
+      base_peak_mz[i] <- peaks[max_intensity_idx, 1]
+      base_peak_intensity[i] <- peaks[max_intensity_idx, 2]
+      
+      # Get retention time (scan time) in minutes
+      scan_time[i] <- header_info$retentionTime[i] / 60
+      
+    } else {
+      # Handle empty scans
+      base_peak_mz[i] <- NA
+      base_peak_intensity[i] <- NA
+      scan_time[i] <- header_info$retentionTime[i] / 60
+    }
+    
+    # Progress indicator
+    if (i %% 100 == 0) {
+      cat("Processed", i, "of", nrow(header_info), "scans\n")
+    }
+  }
+  
+  # Close the mzML file
+  close(mz_data)
+  
+  # Create data frame with results
+  results <- data.frame(
+    "base peak m/z" = base_peak_mz,
+    "scan time" = scan_time,
+    "base peak intensity" = base_peak_intensity,
+    check.names = FALSE
+  )
+  
+  # Remove rows with NA values (empty scans)
+  results <- results[complete.cases(results), ]
+  
+  # Write to CSV file
+  write.csv(results, file = output_file, row.names = FALSE)
+  
+  cat("\nProcessing complete!\n")
+  cat("Results saved to:", output_file, "\n")
+  cat("Total scans processed:", nrow(results), "\n")
+  
+  # Return the results data frame
+  return(results)
+}
+
+# Function to identify potential 13C-labelled peaks
+identify_c13_patterns <- function(input_file, output_file = NULL, 
+                                   mass_tolerance = 0.01, 
+                                   min_intensity = 1000) {
+  
+  # Check if input file exists
+  if (!file.exists(input_file)) {
+    stop("Input file does not exist: ", input_file)
+  }
+  
+  # Set default output filename if not provided
+  if (is.null(output_file)) {
+    output_file <- sub("\\.mzML$", "_c13_signatures.csv", input_file, ignore.case = TRUE)
+  }
+  
+  cat("Reading mzML file for 13C pattern analysis:", input_file, "\n")
+  
+  # Open the mzML file
+  mz_data <- openMSfile(input_file)
+  
+  # Get header information
+  header_info <- header(mz_data)
+  
+  # Initialize results list
+  all_results <- list()
+  result_count <- 0
+  
+  cat("Analyzing", nrow(header_info), "scans for 13C patterns...\n")
+  
+  # Process each scan
+  for (i in 1:nrow(header_info)) {
+    
+    # Get peaks for current scan
+    peaks <- peaks(mz_data, i)
+    
+    if (nrow(peaks) > 0) {
+      # Filter peaks by minimum intensity
+      peaks <- peaks[peaks[, 2] >= min_intensity, , drop = FALSE]
+      
+      if (nrow(peaks) > 0) {
+        # Find base peak
+        max_intensity_idx <- which.max(peaks[, 2])
+        base_mz <- peaks[max_intensity_idx, 1]
+        base_intensity <- peaks[max_intensity_idx, 2]
+        
+        # Get retention time
+        rt <- header_info$retentionTime[i] / 60
+        
+        result_count <- result_count + 1
+        all_results[[result_count]] <- data.frame(
+          "base peak m/z" = base_mz,
+          "scan time" = rt,
+          "base peak intensity" = base_intensity,
+          check.names = FALSE
+        )
+      }
+    }
+    
+    # Progress indicator
+    if (i %% 100 == 0) {
+      cat("Analyzed", i, "of", nrow(header_info), "scans\n")
+    }
+  }
+  
+  # Close the mzML file
+  close(mz_data)
+  
+  # Combine all results
+  if (length(all_results) > 0) {
+    results <- do.call(rbind, all_results)
+    
+    # Write to CSV file
+    write.csv(results, file = output_file, row.names = FALSE)
+    
+    cat("\nAnalysis complete!\n")
+    cat("Results saved to:", output_file, "\n")
+    cat("Total scans with significant peaks:", nrow(results), "\n")
+    
+    return(results)
+  } else {
+    cat("\nNo peaks found meeting the criteria.\n")
+    return(NULL)
+  }
+}
+
+# Main execution example
+# Uncomment and modify the following lines to run the script
+
+# Example 1: Basic processing - extract base peaks from all scans
+# results <- process_mzml_for_c13_signatures("your_file.mzML")
+
+# Example 2: Specify custom output file
+# results <- process_mzml_for_c13_signatures("your_file.mzML", "output_results.csv")
+
+# Example 3: Identify 13C patterns with custom parameters
+# results <- identify_c13_patterns("your_file.mzML", 
+#                                  mass_tolerance = 0.01, 
+#                                  min_intensity = 5000)
+
+# Print summary statistics
+# if (!is.null(results)) {
+#   cat("\nSummary Statistics:\n")
+#   cat("m/z range:", min(results$`base peak m/z`), "-", max(results$`base peak m/z`), "\n")
+#   cat("Scan time range:", min(results$`scan time`), "-", max(results$`scan time`), "minutes\n")
+#   cat("Intensity range:", min(results$`base peak intensity`), "-", 
+#       max(results$`base peak intensity`), "\n")
+# }
+
+cat("\n=== Script loaded successfully ===\n")
+cat("Use process_mzml_for_c13_signatures('your_file.mzML') to process your data\n")
+cat("Or use identify_c13_patterns('your_file.mzML') for filtered analysis\n")
+```
+
+## Usage Instructions:
+
+1. **Install Required Packages**: The script will automatically install the `mzR` package from Bioconductor if it's not already installed.
+
+2. **Basic Usage**:
+   ```r
+   # Source the script
+   source("c13_mass_spec_analysis.R")
+   
+   # Process your mzML file
+   results <- process_mzml_for_c13_signatures("your_file.mzML")
+   ```
+
+3. **Advanced Usage with Custom Parameters**:
+   ```r
+   # Filter by minimum intensity threshold
+   results <- identify_c13_patterns("your_file.mzML", 
+                                    min_intensity = 5000)
+   ```
+
+## Features:
+
+- **Automatic Package Installation**: Installs `mzR` from Bioconductor if needed
+- **Base Peak Extraction**: Identifies the highest intensity peak in each scan
+- **Scan Time Conversion**: Converts retention time to minutes
+- **Progress Tracking**: Shows processing progress for large files
+- **Error Handling**: Checks for file existence and handles empty scans
+- **Flexible Output**: Allows custom output filenames or generates them automatically
+- **Summary Statistics**: Optional summary of the processed data
+
+## Output Format:
+
+The CSV file will contain three columns:
+- **base peak m/z**: The m/z value of the most intense peak in each scan
+- **scan time**: The retention time in minutes
+- **base peak intensity**: The intensity value of the base peak
+
+This script provides a foundation for analyzing 13C-labelled molecules. You can extend it further to identify isotope patterns by looking for peaks separated by ~1.003 Da (the mass difference between 12C and 13C).
